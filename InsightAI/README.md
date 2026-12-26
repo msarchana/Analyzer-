@@ -7,7 +7,7 @@ A Streamlit student-project upgrade of the original Smart AI Text Analyzer. It r
 ## Features
 1. Responsive custom dark UI, branded header, logo-style identity and new project name.
 2. Login, registration, password hashing, logout, disabled-account checks.
-3. Admin panel, account status management, system usage metrics.
+3. Dedicated administrator sign-in, admin dashboard with live user/analysis/sentiment metrics and charts, recent analyses, user management, and cross-user analysis history. The last active administrator cannot be demoted.
 4. Sentiment, topic confidence chart, keyword extraction, text statistics and context notes.
 5. CSV batch analysis (up to 100 rows per batch), CSV exports and individual PDF report.
 6. Per-user analysis history, search, deletion and export.
@@ -23,49 +23,55 @@ A Streamlit student-project upgrade of the original Smart AI Text Analyzer. It r
 - Several GB of free disk space recommended for pretrained model downloads
 
 ## Run on Windows using VS Code
-1. Extract `InsightAI.zip` into a folder, e.g. `C:\Projects\InsightAI`.
-2. Open VS Code → **File → Open Folder** → select the `InsightAI` folder.
-3. Open **Terminal → New Terminal**.
-4. Check Python:
+The Python project files are inside the `InsightAI` folder. If you opened the outer repository folder (`InsightAI_Upgraded_Project`) in VS Code, first change into the app folder in the terminal:
+```powershell
+Set-Location .\InsightAI
+```
+If VS Code is already opened directly on the `InsightAI` folder, skip that command. Confirm the terminal is in the folder containing `app.py` and `requirements.txt`:
+```powershell
+Get-Location
+Get-ChildItem app.py, requirements.txt
+```
+
+1. Check Python:
    ```powershell
    py --version
    ```
-5. Create a virtual environment:
+2. Create a virtual environment if `.venv` does not already exist:
    ```powershell
    py -3.11 -m venv .venv
    ```
    If that command fails but Python is installed, try `py -m venv .venv`.
-6. Activate it in PowerShell:
+3. Install packages using the project's interpreter (activation is optional):
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install --upgrade pip
+   .\.venv\Scripts\python.exe -m pip install -r .\requirements.txt
+   ```
+   If you prefer to activate the environment, run:
    ```powershell
    .\.venv\Scripts\Activate.ps1
    ```
-   If PowerShell blocks activation, use Command Prompt in VS Code and run:
-   ```bat
-   .venv\Scripts\activate.bat
-   ```
-7. Install packages:
+   If PowerShell blocks activation, either use the project's interpreter commands above or activate from Command Prompt with `.venv\Scripts\activate.bat`.
+   PyTorch/Transformers downloads can take time.
+4. Start the application from this same `InsightAI` folder:
    ```powershell
-   python -m pip install --upgrade pip
-   pip install -r requirements.txt
+   .\.venv\Scripts\python.exe -m streamlit run .\app.py
    ```
-   PyTorch/Transformers downloads can take time. If installation fails, note the complete error and Python version.
-8. Start the application:
-   ```powershell
-   python -m streamlit run app.py
-   ```
-9. Open the local address shown in the terminal, usually `http://localhost:8501`.
-10. Create your own account from **Create account**. The first account is a normal user. To create an admin, follow the one-time bootstrap instructions below.
+5. Open the local address shown in the terminal, usually `http://localhost:8501`.
+6. Create your account from **Create account**. Public registration always creates a normal user. To grant the first admin account, follow the bootstrap instructions below; admins can then use **Admin sign in**.
 
 ## Create the first administrator (local project setup)
-For safer defaults, public registration never creates an admin. Create a user account first. Then close Streamlit and run this one-time command from the project folder:
+For safer defaults, public registration never creates an admin. The existing **Admin sign in** uses the account in this project's `insightai.db`; it does not use separate environment-variable credentials. Do not copy/import `insightai_admin.py` from the optional standalone Admin Module ZIP: that add-on uses a separate `insightai_admin.db` and is not connected to this application's login or analysis history. There is no `setup_admin.py` script.
+
+Create a user account first, stop Streamlit, then run these commands from the `InsightAI` folder (the folder containing `database.py`):
 ```powershell
-python -c "import database as d; from auth import hash_password; u=d.get_user_by_login('YOUR_USERNAME'); print('User not found' if not u else 'User ID: '+str(u['id']))"
+.\.venv\Scripts\python.exe -c "import database as d; u=d.get_user_by_login('YOUR_USERNAME'); print('User not found' if not u else 'User ID: '+str(u['id']))"
 ```
 Copy the user ID shown. Then run:
 ```powershell
-python -c "import database as d; d.set_user_role(USER_ID, 'admin'); print('Role updated')"
+.\.venv\Scripts\python.exe -c "import database as d; print('Role updated' if d.set_user_role(USER_ID, 'admin') else 'User not found or role unchanged')"
 ```
-Replace `USER_ID` with the numeric ID, e.g. `2`. Restart Streamlit and sign in again. This setup is intended for a local academic demonstration; protect the database file and do not expose the admin bootstrap to public users.
+Replace `YOUR_USERNAME` with your account name, and `USER_ID` with the numeric ID printed by the first command (for example, `2`); do not type the angle brackets. Restart Streamlit, choose **Admin sign in**, and sign in with that account. The **Admin dashboard**, **User management**, and cross-user **Analysis history** are restricted to active admin accounts. Once the first admin is set up, admins can promote or demote other accounts from **User management**. The last active administrator is protected from demotion. This setup is intended for a local academic demonstration; protect the database file and do not expose the admin bootstrap to public users.
 
 ## Important files
 - `app.py`: UI, navigation, page logic and actions.

@@ -7,12 +7,14 @@ import streamlit as st
 import database as db
 import auth
 from analyzer import analyze_text, clean_text
-from config import APP_NAME, APP_SUBTITLE, TOPICS, MAX_TEXT_CHARS, LOG_DIR, REPORT_DIR, SENTIMENT_MODEL, TOPIC_MODEL, configure_logging
+from config import APP_NAME, APP_SUBTITLE, TOPICS, MAX_TEXT_CHARS, LOG_DIR, REPORT_DIR, SENTIMENT_MODEL, TOPIC_MODEL
 from reports import make_pdf_report
 
-Path(REPORT_DIR).mkdir(parents=True, exist_ok=True)
-logger = configure_logging()
-logger.info("InsightAI app startup initiated")
+Path(LOG_DIR).mkdir(exist_ok=True)
+Path(REPORT_DIR).mkdir(exist_ok=True)
+logging.basicConfig(filename=str(Path(LOG_DIR) / "app.log"), level=logging.INFO,
+                    format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("insightai")
 
 st.set_page_config(page_title=APP_NAME, page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 db.init_db()
@@ -66,7 +68,7 @@ def login_screen():
             st.caption(desc)
         st.info("AI results are estimates. Review important decisions independently.")
     with right:
-        tab_login, tab_register = st.tabs(["Sign in", "Create account"])
+        tab_login, tab_register, tab_admin = st.tabs(["Sign in", "Create account", "Admin sign in"])
         with tab_login:
             with st.form("login_form"):
                 login_value = st.text_input("Username or email", key="login_id")
@@ -92,6 +94,19 @@ def login_screen():
                 else:
                     ok, message = auth.register(username, email, new_password)
                     st.success(message) if ok else st.error(message)
+        with tab_admin:
+            st.caption("Use an administrator account. Admin access is verified against your account role.")
+            with st.form("admin_login_form"):
+                admin_login_value = st.text_input("Administrator username or email", key="admin_login_id")
+                admin_password = st.text_input("Password", type="password", key="admin_login_password")
+                admin_submitted = st.form_submit_button("Sign in as administrator", type="primary", use_container_width=True)
+            if admin_submitted:
+                admin_user, message = auth.admin_login(admin_login_value, admin_password)
+                if admin_user:
+                    st.session_state.user = admin_user
+                    st.session_state.pop("last_result", None)
+                    st.rerun()
+                st.error(message)
     st.caption("InsightAI is a student project prototype. For public deployment, add HTTPS, stronger operational controls and managed secrets.")
 
 if "user" not in st.session_state:
@@ -109,6 +124,7 @@ if not fresh or not fresh["active"]:
     st.error("Your account is disabled or no longer exists. Please contact an administrator.")
     st.stop()
 st.session_state.user = dict(fresh)
+user = dict(fresh)
 
 with st.sidebar:
     logo()
@@ -116,7 +132,7 @@ with st.sidebar:
     st.markdown(f'<span class="pill">{user["role"].upper()}</span>', unsafe_allow_html=True)
     nav_items = ["Overview", "Analyze text", "Batch analysis", "Analysis history", "Reports"]
     if user["role"] == "admin":
-        nav_items += ["Admin panel", "Audit logs", "System information"]
+        nav_items += ["Admin dashboard", "User management", "Analysis history (all users)", "Audit logs", "System information"]
     page = st.radio("WORKSPACE", nav_items, label_visibility="visible")
     st.divider()
     st.caption("Models")
@@ -298,40 +314,142 @@ elif page == "Reports":
     else:
         st.info("No reports yet. Analyze text first.")
 
-elif page == "Admin panel" and user["role"] == "admin":
-    header("Administration", "Manage access and monitor application activity.")
+elif page == "Admin dashboard" and user["role"] == "admin":
+    header("Admin dashboard", "Monitor registered users, analysis activity, and sentiment trends.")
     stats = db.admin_stats()
-    c1,c2,c3,c4 = st.columns(4)
-    c1.metric("Accounts", stats["users"])
-    c2.metric("Active accounts", stats["active_users"])
-    c3.metric("Total analyses", stats["analyses"])
-    c4.metric("Logged errors", stats["errors"])
+    c1,c2,c3,c4,c5 = st.columns(5)
+    c1.metric("Registered users", stats["users"])
+    c2.metric("Texts analyzed", stats["analyses"])
+    c3.metric("Positive", stats["positive"])
+    c4.metric("Negative", stats["negative"])
+    c5.metric("Neutral", stats["neutral"])
+
+    sentiment_df = pd.DataFrame({
+        "Sentiment": ["Positive", "Negative", "Neutral"],
+        "Analyses": [stats["positive"], stats["negative"], stats["neutral"]],
+    })
+    chart_left, chart_right = st.columns(2)
+    with chart_left:
+        fig = px.pie(
+            sentiment_df,
+            names="Sentiment",
+            values="Analyses",
+            hole=0.55,
+            title="Sentiment distribution",
+            color="Sentiment",
+            color_discrete_map={"Positive": "#34d399", "Negative": "#fb7185", "Neutral": "#fbbf24"},
+        )
+        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", font_color="#e5edff")
+        st.plotly_chart(fig, width="stretch")
+    with chart_right:
+        fig = px.bar(
+            sentiment_df,
+            x="Sentiment",
+            y="Analyses",
+            title="Analysis count by sentiment",
+            color="Sentiment",
+            color_discrete_map={"Positive": "#34d399", "Negative": "#fb7185", "Neutral": "#fbbf24"},
+        )
+        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#e5edff", showlegend=False)
+        st.plotly_chart(fig, width="stretch")
+
+    st.subheader("Recent text analyses")
+    recent_rows = db.get_analyses(limit=15)
+    if recent_rows:
+        recent_df = pd.DataFrame([dict(row) for row in recent_rows])
+        st.dataframe(
+            recent_df[["created_at", "username", "source_name", "text_preview", "sentiment", "sentiment_score", "topic"]],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No text analyses have been saved yet.")
+    st.caption(f"Active accounts: {stats['active_users']} · Logged errors: {stats['errors']}")
+
+elif page == "User management" and user["role"] == "admin":
+    header("User management", "Review accounts and manage access roles.")
     st.subheader("User management")
     users = db.list_users()
     if users:
-        st.dataframe(pd.DataFrame([dict(r) for r in users]), use_container_width=True, hide_index=True)
-        selectable = [r for r in users if r["id"] != user["id"] and r["role"] != "admin"]
-        if selectable:
-            options = {f'{r["username"]} · {r["email"]} · ID {r["id"]}': dict(r) for r in selectable}
-            with st.form("admin_user_form"):
-                selected_label = st.selectbox("Select a user", list(options))
-                action = st.selectbox("Action", ["Disable account","Enable account"])
-                done = st.form_submit_button("Apply change")
-            if done:
-                selected = options[selected_label]
+        st.dataframe(pd.DataFrame([dict(r) for r in users]), width="stretch", hide_index=True)
+        other_users = [r for r in users if r["id"] != user["id"]]
+        regular_users = [r for r in other_users if r["role"] != "admin"]
+        if regular_users:
+            status_options = {f'{r["username"]} · {r["email"]} · ID {r["id"]}': dict(r) for r in regular_users}
+            with st.form("admin_user_status_form"):
+                selected_label = st.selectbox("Account status", list(status_options))
+                selected = status_options[selected_label]
+                action = st.selectbox(
+                    "Status action",
+                    ["Disable account", "Enable account"],
+                    index=0 if selected["active"] else 1,
+                )
+                status_done = st.form_submit_button("Apply status change")
+            if status_done:
                 db.set_user_active(selected["id"], action == "Enable account")
                 audit("USER_STATUS_CHANGED","SUCCESS",f"target_user_id={selected['id']}; action={action}")
                 st.success(f"Updated account status for {selected['username']}.")
                 st.rerun()
-    st.subheader("Usage trends")
-    all_rows = db.get_analyses(limit=1000)
-    if all_rows:
-        df = pd.DataFrame([dict(r) for r in all_rows])
-        counts = df.groupby("username").size().reset_index(name="Analyses")
-        fig = px.bar(counts, x="username", y="Analyses", title="Analyses by user")
-        fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", font_color="#e5edff")
-        st.plotly_chart(fig, use_container_width=True)
-    st.caption("Admin permissions are checked on the server-side application code, not just by hiding navigation items.")
+
+        if other_users:
+            role_options = {f'{r["username"]} · {r["email"]} · ID {r["id"]}': dict(r) for r in other_users}
+            with st.form("admin_user_role_form"):
+                role_label = st.selectbox("Account role", list(role_options))
+                role_user = role_options[role_label]
+                new_role = st.selectbox(
+                    "Role",
+                    ["user", "admin"],
+                    index=0 if role_user["role"] == "user" else 1,
+                    format_func=str.title,
+                )
+                role_done = st.form_submit_button("Apply role change")
+            if role_done:
+                if new_role == role_user["role"]:
+                    st.info(f"{role_user['username']} already has the {new_role} role.")
+                elif db.set_user_role(role_user["id"], new_role):
+                    audit("USER_ROLE_CHANGED","SUCCESS",f"target_user_id={role_user['id']}; role={new_role}")
+                    st.success(f"Updated {role_user['username']} to {new_role}.")
+                    st.rerun()
+                else:
+                    audit("USER_ROLE_CHANGE_REJECTED","ERROR",f"target_user_id={role_user['id']}; role={new_role}")
+                    st.warning("The role was not changed. At least one active administrator must remain.")
+        else:
+            st.info("Create another account before managing account access.")
+    else:
+        st.info("No user accounts have been registered yet.")
+
+elif page == "Analysis history (all users)" and user["role"] == "admin":
+    header("Analysis history", "Search saved analyses across all user accounts.")
+    rows = db.get_analyses(limit=None)
+    if rows:
+        df = pd.DataFrame([dict(row) for row in rows])
+        filter_left, filter_right = st.columns(2)
+        with filter_left:
+            sentiment_filter = st.multiselect(
+                "Filter by sentiment",
+                ["positive", "negative", "neutral"],
+                default=["positive", "negative", "neutral"],
+            )
+        with filter_right:
+            search = st.text_input("Search username, preview, topic, or source")
+        filtered_df = df[df["sentiment"].str.lower().isin(sentiment_filter)]
+        if search:
+            search_mask = filtered_df.astype(str).apply(
+                lambda column: column.str.contains(search, case=False, na=False, regex=False)
+            ).any(axis=1)
+            filtered_df = filtered_df[search_mask]
+        columns = ["id", "created_at", "username", "source_name", "text_preview", "sentiment",
+                   "sentiment_score", "topic", "topic_score", "keywords", "word_count"]
+        st.caption(f"Showing {len(filtered_df)} of {len(df)} saved analyses.")
+        st.dataframe(filtered_df[columns], width="stretch", hide_index=True)
+        st.download_button(
+            "Export filtered history (CSV)",
+            filtered_df[columns].to_csv(index=False).encode("utf-8"),
+            "insightai_admin_analysis_history.csv",
+            "text/csv",
+        )
+    else:
+        st.info("No text analyses have been saved yet.")
 
 elif page == "Audit logs" and user["role"] == "admin":
     header("Audit logs", "Review account, analysis, and system events.")
@@ -359,6 +477,9 @@ elif page == "System information" and user["role"] == "admin":
     st.markdown(f"**Python logging file:** `{LOG_DIR}/app.log`")
     st.markdown(f"**Database:** SQLite (`insightai.db`)")
     st.info("Models are pretrained and downloaded from Hugging Face on first use. The project performs inference; it does not train these models from scratch.")
+
+elif page in {"Admin dashboard", "User management", "Analysis history (all users)", "Audit logs", "System information"}:
+    st.error("Administrator access is required to view this page.")
 
 st.divider()
 st.caption("InsightAI · Student project prototype · AI confidence scores are estimates, not guarantees.")

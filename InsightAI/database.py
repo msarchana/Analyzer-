@@ -82,8 +82,14 @@ def set_user_active(user_id, active):
         c.execute("UPDATE users SET active=? WHERE id=? AND role!='admin'", (int(active), int(user_id)))
 
 def set_user_role(user_id, role):
+    if role not in {"user", "admin"}:
+        raise ValueError("Role must be 'user' or 'admin'.")
     with connection() as c:
-        c.execute("UPDATE users SET role=? WHERE id=?", (role, int(user_id)))
+        cur = c.execute("""UPDATE users SET role=?
+                           WHERE id=? AND (?!='user' OR role!='admin' OR active=0 OR
+                               (SELECT COUNT(*) FROM users WHERE role='admin' AND active=1)>1)""",
+                        (role, int(user_id), role))
+        return cur.rowcount == 1
 
 def save_analysis(user_id, source_name, text, sentiment, sentiment_score, topic, topic_score, keywords):
     words = len(text.split())
@@ -98,8 +104,14 @@ def save_analysis(user_id, source_name, text, sentiment, sentiment_score, topic,
 def get_analyses(user_id=None, limit=500):
     with connection() as c:
         if user_id is None:
+            if limit is None:
+                return c.execute("""SELECT a.*,u.username FROM analyses a JOIN users u ON u.id=a.user_id
+                                    ORDER BY a.created_at DESC""").fetchall()
             return c.execute("""SELECT a.*,u.username FROM analyses a JOIN users u ON u.id=a.user_id
                                 ORDER BY a.created_at DESC LIMIT ?""", (int(limit),)).fetchall()
+        if limit is None:
+            return c.execute("SELECT * FROM analyses WHERE user_id=? ORDER BY created_at DESC",
+                             (int(user_id),)).fetchall()
         return c.execute("SELECT * FROM analyses WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
                          (int(user_id), int(limit))).fetchall()
 
@@ -127,4 +139,17 @@ def admin_stats():
         active = c.execute("SELECT COUNT(*) FROM users WHERE active=1").fetchone()[0]
         analyses = c.execute("SELECT COUNT(*) FROM analyses").fetchone()[0]
         errors = c.execute("SELECT COUNT(*) FROM audit_logs WHERE status='ERROR'").fetchone()[0]
-        return {"users": users, "active_users": active, "analyses": analyses, "errors": errors}
+        sentiment_counts = c.execute("""SELECT
+            COUNT(CASE WHEN lower(sentiment)='positive' THEN 1 END),
+            COUNT(CASE WHEN lower(sentiment)='negative' THEN 1 END),
+            COUNT(CASE WHEN lower(sentiment)='neutral' THEN 1 END)
+            FROM analyses""").fetchone()
+        return {
+            "users": users,
+            "active_users": active,
+            "analyses": analyses,
+            "errors": errors,
+            "positive": sentiment_counts[0],
+            "negative": sentiment_counts[1],
+            "neutral": sentiment_counts[2],
+        }

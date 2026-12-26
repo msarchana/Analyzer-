@@ -1,6 +1,5 @@
 import re
 from collections import Counter
-import torch
 from transformers import pipeline
 from config import SENTIMENT_MODEL, TOPIC_MODEL, TOPICS, MAX_TEXT_CHARS
 
@@ -16,6 +15,8 @@ def extract_keywords(text, limit=8):
 
 @__import__("streamlit").cache_resource(show_spinner="Loading pretrained AI models. First run may take several minutes…")
 def load_pipelines():
+    import torch
+
     device = 0 if torch.cuda.is_available() else -1
     sentiment = pipeline("sentiment-analysis", model=SENTIMENT_MODEL, device=device)
     topic = pipeline("zero-shot-classification", model=TOPIC_MODEL, device=device)

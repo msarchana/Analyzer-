@@ -49,3 +49,13 @@ def login(login_value, password):
         return None, "This account is disabled. Contact the administrator."
     db.log_event(user["id"], user["username"], "LOGIN", "SUCCESS", "Signed in")
     return dict(user), ""
+
+def admin_login(login_value, password):
+    user, message = login(login_value, password)
+    if not user:
+        return None, message
+    if user["role"] != "admin":
+        db.log_event(user["id"], user["username"], "ADMIN_LOGIN", "ERROR", "Administrator role required")
+        return None, "This account does not have administrator access."
+    db.log_event(user["id"], user["username"], "ADMIN_LOGIN", "SUCCESS", "Administrator signed in")
+    return user, ""
